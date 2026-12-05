@@ -86,6 +86,13 @@
  .soci .row input.cts{flex:0 0 96px}
  .soci .row input.nit{width:100%}
  .soci .row button{flex:0 0 auto;font:inherit;font-weight:600;padding:10px 14px;border-radius:10px;border:none;background:var(--brand);color:var(--on-brand);cursor:pointer}
+ .targeta{padding:10px;border-radius:10px;background:var(--chip);margin-top:8px}
+ .targeta .chk{align-items:flex-start}
+ .targeta .chk input{margin-top:2px}
+ .targeta small{display:block;color:var(--mut);font-size:.78rem;line-height:1.4;margin-top:2px}
+ .targeta .edit{display:flex;align-items:center;gap:8px;margin:8px 0 0 26px;font-size:.85rem;color:var(--mut)}
+ .targeta .edit input{width:72px;font:inherit;font-size:.95rem;padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+ .soci .altra{font-weight:600;color:var(--ink);margin:14px 0 8px}
  .regla{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;border-radius:10px;background:var(--chip);font-size:.9rem;margin-top:8px}
  .regla button{background:none;border:none;color:var(--mut);font-size:1.1rem;cursor:pointer;padding:2px 8px}
  .pub{font-size:.78rem;color:var(--mut);text-decoration:line-through;font-variant-numeric:tabular-nums}
@@ -179,12 +186,13 @@
    <div class="seg" role="group" aria-label="Ordre"><button id="sPreu" class="on">Preu</button><button id="sDist">Distància</button></div>
    <label class="chk"><input type="checkbox" id="open"> Només obertes</label>
   </div>
-  <label class="chk"><input type="checkbox" id="socis" checked> <span>Preus amb targeta de soci<br><small>Esclat Oil: −5 cts/L, i −7 cts de 22 a 8 h a les estacions que ho tenen</small></span></label>
   <details class="soci" id="soci">
-   <summary>Altres targetes de fidelitat</summary>
-   <p>Els preus del Ministeri són els preus públics. Si tens la targeta d'una altra marca, indica'n el descompte en cèntims per litre. Es guarda només en aquest mòbil.</p>
+   <summary>Targetes de fidelitat</summary>
+   <p>Els preus del Ministeri són els preus públics. Marca les targetes que tens i s'aplicarà el seu descompte als preus. Es guarda només en aquest mòbil.</p>
+   <div id="cards"></div>
+   <p class="altra">Una altra targeta</p>
    <div class="row">
-    <input id="sMarca" type="text" placeholder="Marca, ex. Esclat Oil" autocomplete="off" aria-label="Marca">
+    <input id="sMarca" type="text" placeholder="Marca" autocomplete="off" aria-label="Marca">
     <input id="sCts" class="cts" type="text" inputmode="decimal" placeholder="cts/L" aria-label="Descompte en cèntims per litre">
     <button id="sAdd" type="button">Afegeix</button>
    </div>
@@ -202,7 +210,7 @@
   <button class="main" id="install" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>Afegeix a la pantalla d'inici</button>
   <div class="hint" id="hint" hidden></div>
  </div>
- Fet per Alexis · 2026 · v1.5<br>
+ Fet per Alexis · 2026 · v1.6<br>
  Dades: Ministeri per a la Transició Ecològica<br>
  Mapa: © OpenStreetMap
 </footer>
@@ -261,14 +269,15 @@ function opens(h,now){
 }
 const nrm=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
 function descompte(regles,rotul,minuts){
-  const n=nrm(rotul); if(!n)return {cts:0,nit:false};
+  const n=nrm(rotul); if(!n)return {cts:0,nit:false,tag:''};
   const nit=minuts>=1320||minuts<480;
-  let best={cts:0,nit:false};
+  let best={cts:0,nit:false,tag:''};
   for(const r of regles){
-    if(!r.k||!n.includes(r.k))continue;
+    const ok=r.pre?r.pre.some(k=>n.startsWith(k)):(r.k&&n.includes(r.k));
+    if(!ok)continue;
     const extra=nit&&r.nit>0;
     const total=r.cts+(extra?r.nit:0);
-    if(total>best.cts)best={cts:total,nit:extra};
+    if(total>best.cts)best={cts:total,nit:extra,tag:(r.tag||'Preu de soci')+(extra?' nocturn':'')};
   }
   return best;
 }
@@ -279,15 +288,50 @@ function guarda(k,v){try{localStorage.setItem(k,v)}catch(e){}}
 function llegeix(k){try{return localStorage.getItem(k)}catch(e){return null}}
 let DATA=null, POS=null, ERR='', VIEW='list', SORT='preu';
 let MAP=null, LAYER=null, POSM=null;
-// Descomptes de sèrie amb targeta de soci (cts/L). nit = extra de 22:00 a 08:00 a estacions seleccionades.
-const REGLES_BASE=[{k:'esclatoil',nom:'Esclat Oil',cts:5,nit:2}];
-let SOCI_ON=llegeix('socis')!=='0';
-const reglesActives=()=>SOCI_ON?REGLES.filter(r=>!REGLES_BASE.some(b=>b.k===r.k)).concat(REGLES_BASE):[];
+// Targetes de fidelitat predefinides. cts = descompte per defecte (cts/L); nit = extra de 22:00 a 08:00.
+const CARDS=[
+ {id:'esclat',nom:'Esclat Oil',targeta:'Targeta Client BonpreuEsclat',pre:['esclat'],cts:5,nit:2,tag:'Preu de soci',on:true,
+  nota:'5 cts/L sempre, i 7 cts/L de 22 h a 8 h en estacions seleccionades. Descompte directe a l\'assortidor o amb l\'app Mobilitat.'},
+ {id:'repsol',nom:'Repsol',targeta:'App Waylet',pre:['repsol'],cts:5,tag:'Amb Waylet (saldo)',
+  nota:'Entre 5 i 20 cts/L de base, fins a 40-45 si tens llum, gas o solar contractats. S\'acumula en saldo a l\'app. Ajusta el descompte al teu cas.'},
+ {id:'moeve',nom:'Moeve (abans Cepsa)',targeta:'Moeve gow',pre:['moeve','cepsa'],cts:5,tag:'Amb gow (saldo)',
+  nota:'5 cts/L habituals, fins a 10 en campanyes, i més amb llum o gas. S\'acumula com a saldo gow per gastar en carburant o botiga.'},
+ {id:'bp',nom:'BP',targeta:'Targeta / App miBP',pre:['bp'],cts:10,tag:'Amb miBP',
+  nota:'10 cts/L en carburant Regular i 15 cts/L en gamma Ultimate, en campanyes actives. Descompte directe o en saldo activant el cupó a l\'app.'},
+ {id:'shell',nom:'Shell (DISA)',targeta:'ClubSmart / App Mi Energía DISA',pre:['shell','disa'],cts:3,tag:'Amb ClubSmart',
+  nota:'3 cts/L en carburant normal (FuelSave) i 5 cts/L en V-Power. Descompte immediat en passar la targeta o l\'app en pagar.'},
+];
+let CST={};
+try{const r=JSON.parse(llegeix('cards')||'null');if(r&&typeof r==='object')CST=r}catch(e){}
+if(!Object.keys(CST).length&&llegeix('socis')==='0')CST={esclat:{on:false,cts:5}};   // conserva l'opció antiga de desactivar l'Esclat
+const estat=c=>{
+  const x=CST[c.id];
+  const on=x&&typeof x.on==='boolean'?x.on:!!c.on;
+  const cts=x&&x.cts>0&&x.cts<=50?x.cts:c.cts;
+  return {on,cts};
+};
+const guardaCards=()=>{const o={};CARDS.forEach(c=>o[c.id]=estat(c));CST=o;guarda('cards',JSON.stringify(o))};
 let REGLES=[];
 try{const r=JSON.parse(llegeix('soci')||'[]');if(Array.isArray(r))REGLES=r.filter(x=>x&&x.k&&x.nom&&x.cts>0&&x.cts<=50&&!(x.nit<0||x.nit>50))}catch(e){}
+const reglesActives=()=>{
+  const out=[];
+  for(const c of CARDS){const st=estat(c);if(st.on)out.push({pre:c.pre,cts:st.cts,nit:c.nit||0,tag:c.tag})}
+  return out.concat(REGLES.map(r=>({...r,tag:'Preu de soci'})));
+};
+function resum(){
+  const n=CARDS.filter(c=>estat(c).on).length+REGLES.length;
+  $('soci').querySelector('summary').textContent='Targetes de fidelitat'+(n?' ('+n+(n>1?' actives':' activa')+')':'');
+}
+function pintaCards(){
+  $('cards').innerHTML=CARDS.map(c=>{const st=estat(c);return `<div class="targeta">
+    <label class="chk"><input type="checkbox" data-c="${c.id}"${st.on?' checked':''}><span><b>${esc(c.nom)}</b> · ${esc(c.targeta)}<small>${esc(c.nota)}</small></span></label>
+    ${st.on?`<div class="edit">Descompte aplicat: <input type="text" inputmode="decimal" data-n="${c.id}" value="${String(st.cts).replace('.',',')}" aria-label="Descompte de ${esc(c.nom)} en cèntims per litre"> cts/L</div>`:''}
+  </div>`}).join('');
+  resum();
+}
 function pintaRegles(){
   $('sList').innerHTML=REGLES.map(r=>`<div class="regla"><span><b>${esc(r.nom)}</b> · −${String(r.cts).replace('.',',')} cts/L${r.nit>0?' (+'+String(r.nit).replace('.',',')+' de 22 a 8 h)':''}</span><button type="button" data-k="${esc(r.k)}" aria-label="Elimina ${esc(r.nom)}">✕</button></div>`).join('');
-  $('soci').querySelector('summary').textContent='Altres targetes de fidelitat'+(REGLES.length?' ('+REGLES.length+')':'');
+  resum();
 }
 
 
@@ -306,7 +350,7 @@ function calcula(){
   base.forEach(x=>{
     x.o=opens(x.e[4],ara);
     const dd=descompte(reglesActives(),x.e[0],MIN);
-    x.pub=x.e[f]; x.soci=dd.cts>0; x.nit=dd.nit; x.p=dd.cts>0?Math.max(0,x.pub-dd.cts/100):x.pub;
+    x.pub=x.e[f]; x.soci=dd.cts>0; x.nit=dd.nit; x.tag=dd.tag; x.p=dd.cts>0?Math.max(0,x.pub-dd.cts/100):x.pub;
   });
   if(nomesObertes){base=base.filter(x=>x.o!==false);buit='Cap gasolinera oberta ara amb aquests filtres.'}
   const ordre=(SORT==='dist'&&POS)?(a,b)=>a.d-b.d:(a,b)=>a.p-b.p||(a.d??0)-(b.d??0);
@@ -321,7 +365,7 @@ function calcula(){
 function pintaLlista({f,rows,buit}){
   $('list').innerHTML=rows.map(x=>{
     const e=x.e;
-    const tag=(x.soci?'<span class="tag soci">'+(x.nit?'Preu de soci nocturn':'Preu de soci')+'</span>':'')+(x.o===true?'<span class="tag ok">● Obert</span>':x.o===false?'<span class="tag no">● Tancat</span>':'');
+    const tag=(x.soci?'<span class="tag soci">'+esc(x.tag)+'</span>':'')+(x.o===true?'<span class="tag ok">● Obert</span>':x.o===false?'<span class="tag no">● Tancat</span>':'');
     return `<article class="card${x.best?' best':''}">
       <div class="info">
         ${x.best?'<div class="eyebrow">La més econòmica</div>':''}
@@ -353,7 +397,7 @@ function pintaMapa({f,rows}){
     const e=x.e;
     const ic=L.divIcon({className:'pinwrap',html:`<div class="pin${x.best?' best':''}">${fmt(x.p)}</div>`,iconSize:[0,0]});
     L.marker([e[5],e[6]],{icon:ic,zIndexOffset:x.best?1000:0}).addTo(LAYER).bindPopup(
-      `<div class="pop"><b>${esc(e[0]||'Gasolinera')}</b><br>${esc(e[1])}, ${esc(e[2])}<br>${fmt(x.p)} €/L`+(x.soci?` (${x.nit?'soci nocturn':'soci'}; públic ${fmt(x.pub)})`:'')+
+      `<div class="pop"><b>${esc(e[0]||'Gasolinera')}</b><br>${esc(e[1])}, ${esc(e[2])}<br>${fmt(x.p)} €/L`+(x.soci?` (${esc(x.tag)}; públic ${fmt(x.pub)})`:'')+
       (x.d==null?'':' · '+x.d.toFixed(1).replace('.',',')+' km')+
       `<br><a target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${e[5]},${e[6]}">Com arribar-hi →</a></div>`);
     pts.push([e[5],e[6]]);
@@ -406,8 +450,19 @@ const gf=llegeix('fuel'), gr=llegeix('radi');
 if(gf&&[...$('fuel').options].some(o=>o.value===gf))$('fuel').value=gf;
 if(gr&&[...$('radi').options].some(o=>o.value===gr))$('radi').value=gr;
 $('loc').onclick=demanaUbicacio;
-$('socis').checked=SOCI_ON;
-$('socis').onchange=()=>{SOCI_ON=$('socis').checked;guarda('socis',SOCI_ON?'1':'0');render()};
+$('cards').onchange=e=>{
+  const i=e.target.closest('input[data-c]'); if(!i)return;
+  const c=CARDS.find(x=>x.id===i.dataset.c); if(!c)return;
+  const o={};CARDS.forEach(k=>o[k.id]=estat(k));o[c.id].on=i.checked;CST=o;guarda('cards',JSON.stringify(o));
+  pintaCards();render();
+};
+$('cards').oninput=e=>{
+  const i=e.target.closest('input[data-n]'); if(!i)return;
+  const v=parseFloat(i.value.replace(',','.'));
+  if(!(v>0&&v<=50))return;
+  const o={};CARDS.forEach(k=>o[k.id]=estat(k));o[i.dataset.n].cts=v;CST=o;guarda('cards',JSON.stringify(o));
+  render();
+};
 $('sAdd').onclick=()=>{
   const nom=$('sMarca').value.trim(), cts=parseFloat($('sCts').value.replace(',','.')), k=nrm(nom);
   const nitTxt=$('sNit').value.trim(), nit=nitTxt?parseFloat(nitTxt.replace(',','.')):0;
@@ -423,7 +478,7 @@ $('sList').onclick=e=>{
   REGLES=REGLES.filter(r=>r.k!==b.dataset.k);
   guarda('soci',JSON.stringify(REGLES));pintaRegles();render();
 };
-pintaRegles();
+pintaCards();pintaRegles();
 $('fuel').onchange=()=>{guarda('fuel',$('fuel').value);render()};
 $('radi').onchange=()=>{guarda('radi',$('radi').value);render()};
 $('prov').onchange=()=>{if($('prov').value!=='')POS=null;render()};
