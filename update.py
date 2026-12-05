@@ -12,8 +12,11 @@ import time
 import unicodedata
 import urllib.request
 
-API = ("https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/"
-       "PreciosCarburantes/EstacionesTerrestres/")
+# El Ministeri ha mogut el servei a una adreça nova. Es prova primer la nova i, si falla, l'antiga.
+APIS = [
+    "https://energia.serviciosmin.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/",
+    "https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/",
+]
 COMARQUES_URL = ("https://raw.githubusercontent.com/jorvixsky/geocatalunya/"
                  "main/comarques_municipis.json")
 
@@ -110,27 +113,35 @@ def assigna_comarques(estacions, provincies, mapa):
 def fetch():
     ctx = ssl.create_default_context()
     ctx.options |= 0x4  # OP_LEGACY_SERVER_CONNECT
-    ctx.maximum_version = ssl.TLSVersion.TLSv1_2
     try:
         ctx.set_ciphers("DEFAULT:@SECLEVEL=1")
     except ssl.SSLError:
         pass
-    req = urllib.request.Request(API, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"})
-    for attempt in range(3):
-        try:
-            with urllib.request.urlopen(req, timeout=90, context=ctx) as r:
-                return json.loads(r.read().decode("utf-8-sig"))
-        except Exception as ex:
-            print("urllib intent", attempt + 1, "ha fallat:", ex)
-        try:
-            out = subprocess.run(
-                ["curl", "-sS", "--fail", "--tlsv1.2", "-A", "Mozilla/5.0", "-m", "120", API],
-                capture_output=True, check=True)
-            return json.loads(out.stdout.decode("utf-8-sig"))
-        except Exception as ex:
-            print("curl intent", attempt + 1, "ha fallat:", ex)
-        time.sleep(10 * (attempt + 1))
-    raise SystemExit("No s'ha pogut descarregar l'API del Ministeri")
+    for url in APIS:
+        host = url.split("/")[2]
+        for attempt in range(2):
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"})
+            try:
+                with urllib.request.urlopen(req, timeout=90, context=ctx) as r:
+                    dades = json.loads(r.read().decode("utf-8-sig"))
+                if dades.get("ListaEESSPrecio"):
+                    print("Descàrrega OK des de", host)
+                    return dades
+                print(host, "ha respost sense gasolineres")
+            except Exception as ex:
+                print(host, "urllib intent", attempt + 1, "ha fallat:", ex)
+            try:
+                out = subprocess.run(
+                    ["curl", "-sS", "--fail", "-L", "-A", "Mozilla/5.0", "-m", "120", url],
+                    capture_output=True, check=True)
+                dades = json.loads(out.stdout.decode("utf-8-sig"))
+                if dades.get("ListaEESSPrecio"):
+                    print("Descàrrega OK (curl) des de", host)
+                    return dades
+            except Exception as ex:
+                print(host, "curl intent", attempt + 1, "ha fallat:", ex)
+            time.sleep(5)
+    raise SystemExit("No s'ha pogut descarregar l'API del Ministeri (cap de les adreces respon)")
 
 
 def main():
