@@ -102,6 +102,11 @@
  #instBox .main{margin-bottom:0}
  .hint{background:var(--chip);border-radius:12px;padding:10px 12px;font-size:.88rem;color:var(--ink);text-align:left;line-height:1.5}
  .hint svg{width:1.1em;height:1.1em;vertical-align:-.2em}
+ .nova{display:flex;align-items:center;gap:8px;background:var(--amber);color:#2b1d00;border-radius:14px;padding:10px 12px;font-size:.9rem;font-weight:600}
+ .nova span{flex:1;min-width:0}
+ .nova button{font:inherit;font-weight:700;border:none;cursor:pointer;border-radius:10px}
+ #novaGo{background:#2b1d00;color:#fff;padding:8px 14px}
+ #novaNo{background:none;color:#2b1d00;font-size:1.1rem;padding:4px 8px}
  [hidden]{display:none!important}
 .visites{
   display:flex;
@@ -169,6 +174,7 @@
  <div><h1>Benzineres econòmiques</h1><div class="sub" id="upd">Carregant…</div></div>
 </div></header>
 <main class="wrap">
+ <div class="nova" id="nova" hidden role="status"><span id="novaTxt">Hi ha una versió nova</span><button type="button" id="novaGo">Actualitza</button><button type="button" id="novaNo" aria-label="Tanca l'avís">✕</button></div>
  <section class="panel">
   <button class="main" id="loc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>Utilitza la meva ubicació</button>
   <div class="row">
@@ -210,7 +216,7 @@
   <button class="main" id="install" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>Afegeix a la pantalla d'inici</button>
   <div class="hint" id="hint" hidden></div>
  </div>
- Fet per Alexis · 2026 · v1.6<br>
+ Fet per Alexis · 2026 · v<span id="ver">1.7</span><br>
  Dades: Ministeri per a la Transició Ecològica<br>
  Mapa: © OpenStreetMap
 </footer>
@@ -281,8 +287,14 @@ function descompte(regles,rotul,minuts){
   }
   return best;
 }
+function versioMes(a,b){   // true si a és més nova que b (ex. '1.10' > '1.9')
+  const x=String(a).split('.').map(Number),y=String(b).split('.').map(Number);
+  for(let i=0;i<Math.max(x.length,y.length);i++){const d=(x[i]||0)-(y[i]||0);if(d)return d>0}
+  return false;
+}
 // ==PURE-END==
 
+const VERSIO='1.7';
 const $=id=>document.getElementById(id);
 function guarda(k,v){try{localStorage.setItem(k,v)}catch(e){}}
 function llegeix(k){try{return localStorage.getItem(k)}catch(e){return null}}
@@ -508,7 +520,28 @@ $('install').onclick=async()=>{
     :'Obre el menú del navegador (<b>⋮</b> o <b>☰</b>) i tria <b>Instal·la</b> o <b>Afegeix a la pantalla d\'inici</b>.';
   $('hint').hidden=!$('hint').hidden;
 };
+// ---- Avís de versió nova (surt una sola vegada per versió)
+$('ver').textContent=VERSIO;
+let ULTIMA_COMP=0;
+async function miraVersio(){
+  ULTIMA_COMP=Date.now();
+  try{
+    if(navigator.onLine===false)return;
+    const r=await fetch(location.pathname+location.search,{cache:'reload'});   // 'reload' també refresca la còpia guardada
+    if(!r.ok)return;
+    const m=(await r.text()).match(/const VERSIO='([0-9.]+)'/);
+    if(!m||!versioMes(m[1],VERSIO))return;
+    if(llegeix('versioIgnorada')===m[1])return;
+    $('nova').dataset.v=m[1];
+    $('novaTxt').textContent='Hi ha una versió nova ('+m[1]+')';
+    $('nova').hidden=false;
+  }catch(e){}
+}
+$('novaGo').onclick=()=>location.reload();
+$('novaNo').onclick=()=>{guarda('versioIgnorada',$('nova').dataset.v||'');$('nova').hidden=true};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-ULTIMA_COMP>30*60*1000)miraVersio()});
 carrega().then(demanaUbicacio);
+miraVersio();
 </script>
 <script data-goatcounter="https://benzineres.goatcounter.com/count"
         async src="//gc.zgo.at/count.js"></script>
