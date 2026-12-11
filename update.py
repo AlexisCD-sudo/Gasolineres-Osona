@@ -17,6 +17,7 @@ APIS = [
     "https://energia.serviciosmin.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/",
     "https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/",
 ]
+XLS_URL = "https://geoportalgasolineras.es/geoportal/resources/files/preciosEESS_es.xls"
 COMARQUES_URL = ("https://raw.githubusercontent.com/jorvixsky/geocatalunya/"
                  "main/comarques_municipis.json")
 
@@ -110,6 +111,99 @@ def assigna_comarques(estacions, provincies, mapa):
     return sorted({e[11] for e in cat if e[11]}, key=norm)
 
 
+def fetch_xls():
+    """Fallback oficial: descarrega i converteix l'Excel públic del Geoportal."""
+    import xlrd
+
+    req = urllib.request.Request(
+        XLS_URL,
+        headers={
+            "User-Agent": "Mozilla/5.0 (compatible; BenzineresOsona/1.0)",
+            "Accept": "application/vnd.ms-excel,application/octet-stream,*/*",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=120) as r:
+        contingut = r.read()
+    if len(contingut) < 100_000:
+        raise ValueError("el fitxer XLS és massa petit (%d bytes)" % len(contingut))
+
+    llibre = xlrd.open_workbook(file_contents=contingut)
+    full = llibre.sheet_by_index(0)
+
+    def capcalera(v):
+        return norm(str(v or ""))
+
+    aliases = {
+        "provincia": ("provincia",),
+        "municipio": ("municipio",),
+        "direccion": ("direccion",),
+        "rotulo": ("rotulo",),
+        "horario": ("horario",),
+        "latitud": ("latitud",),
+        "longitud": ("longitud", "longitudwgs84"),
+        "g95": ("preciogasolina95e5",),
+        "g98": ("preciogasolina98e5",),
+        "diesel": ("preciogasoleoa",),
+        "dieselpremium": ("preciogasoleopremium",),
+        "fecha": ("tomadedatos", "fecha"),
+    }
+
+    cap, indices = None, {}
+    for fila in range(min(full.nrows, 25)):
+        valors = [capcalera(full.cell_value(fila, c)) for c in range(full.ncols)]
+        trobats = {}
+        for nom, opcions in aliases.items():
+            for opcio in opcions:
+                if opcio in valors:
+                    trobats[nom] = valors.index(opcio)
+                    break
+        requerits = ("provincia", "municipio", "direccion", "rotulo", "horario",
+                     "latitud", "longitud", "g95", "g98", "diesel", "dieselpremium")
+        if all(k in trobats for k in requerits):
+            cap, indices = fila, trobats
+            break
+    if cap is None:
+        raise ValueError("no s'han reconegut les columnes de l'Excel oficial")
+
+    def valor(fila, camp):
+        c = full.cell(fila, indices[camp])
+        if c.ctype in (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK):
+            return ""
+        if camp == "fecha" and c.ctype == xlrd.XL_CELL_DATE:
+            return xlrd.xldate_as_datetime(c.value, llibre.datemode).strftime("%d/%m/%Y %H:%M:%S")
+        return c.value
+
+    estacions, data = [], ""
+    for fila in range(cap + 1, full.nrows):
+        prov = str(valor(fila, "provincia") or "").strip()
+        municipi = str(valor(fila, "municipio") or "").strip()
+        lat, lon = num(valor(fila, "latitud")), num(valor(fila, "longitud"))
+        if not prov or not municipi or lat is None or lon is None:
+            continue
+        if not data and "fecha" in indices:
+            data = str(valor(fila, "fecha") or "").strip()
+        estacions.append({
+            "Provincia": prov,
+            "Municipio": municipi,
+            "Dirección": str(valor(fila, "direccion") or "").strip(),
+            "Rótulo": str(valor(fila, "rotulo") or "").strip(),
+            "Horario": str(valor(fila, "horario") or "").strip(),
+            "Latitud": str(lat).replace(".", ","),
+            "Longitud (WGS84)": str(lon).replace(".", ","),
+            "Precio Gasolina 95 E5": valor(fila, "g95"),
+            "Precio Gasolina 98 E5": valor(fila, "g98"),
+            "Precio Gasoleo A": valor(fila, "diesel"),
+            "Precio Gasoleo Premium": valor(fila, "dieselpremium"),
+        })
+
+    if len(estacions) < 1000:
+        raise ValueError("l'Excel només conté %d estacions vàlides; no es publica" % len(estacions))
+    if not data:
+        data = time.strftime("%d/%m/%Y %H:%M:%S", time.localtime())
+    print("Descàrrega OK des del Geoportal oficial (XLS):", len(estacions), "estacions; data", data)
+    return {"Fecha": data, "ListaEESSPrecio": estacions}
+
+
 def fetch():
     ctx = ssl.create_default_context()
     ctx.options |= 0x4  # OP_LEGACY_SERVER_CONNECT
@@ -141,7 +235,12 @@ def fetch():
             except Exception as ex:
                 print(host, "curl intent", attempt + 1, "ha fallat:", ex)
             time.sleep(5)
-    raise SystemExit("No s'ha pogut descarregar l'API del Ministeri (cap de les adreces respon)")
+
+    try:
+        return fetch_xls()
+    except Exception as ex:
+        print("Geoportal XLS també ha fallat:", ex)
+    raise SystemExit("No s'han pogut descarregar les dades del Ministeri (API i XLS no disponibles)")
 
 
 def main():
