@@ -17,7 +17,7 @@ APIS = [
     "https://energia.serviciosmin.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/",
     "https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/",
 ]
-XLS_URL = "https://geoportalgasolineras.es/geoportal/resources/files/preciosEESS_es.xls"
+XLS_URL = "https://geoportalgasolineras.es/resources/files/preciosEESS_es.xls"
 COMARQUES_URL = ("https://raw.githubusercontent.com/jorvixsky/geocatalunya/"
                  "main/comarques_municipis.json")
 
