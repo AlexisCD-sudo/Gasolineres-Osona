@@ -27,6 +27,10 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Instal·la lector del XLS oficial (fallback)
+        run: pip install xlrd==2.0.1
+        continue-on-error: true
+
       - name: Actualitza preus
         run: python update.py
 
