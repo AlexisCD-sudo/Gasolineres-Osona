@@ -17,7 +17,10 @@ APIS = [
     "https://energia.serviciosmin.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/",
     "https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/",
 ]
-XLS_URL = "https://geoportalgasolineras.es/resources/files/preciosEESS_es.xls"
+XLS_URLS = [
+    "https://geoportalgasolineras.es/resources/files/preciosEESS_es.xls",
+    "https://geoportalgasolineras.es/geoportal/resources/files/preciosEESS_es.xls",
+]
 COMARQUES_URL = ("https://raw.githubusercontent.com/jorvixsky/geocatalunya/"
                  "main/comarques_municipis.json")
 
@@ -115,15 +118,32 @@ def fetch_xls():
     """Fallback oficial: descarrega i converteix l'Excel públic del Geoportal."""
     import xlrd
 
-    req = urllib.request.Request(
-        XLS_URL,
-        headers={
-            "User-Agent": "Mozilla/5.0 (compatible; BenzineresOsona/1.0)",
-            "Accept": "application/vnd.ms-excel,application/octet-stream,*/*",
-        },
-    )
-    with urllib.request.urlopen(req, timeout=120) as r:
-        contingut = r.read()
+    contingut = None
+    errors = []
+    for base_url in XLS_URLS:
+        # Evita que una caché intermèdia retorni un XLS antic amb el mateix nom.
+        url = base_url + ("&" if "?" in base_url else "?") + "nocache=" + str(time.time_ns())
+        req = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": "Mozilla/5.0 (compatible; BenzineresOsona/1.0)",
+                "Accept": "application/vnd.ms-excel,application/octet-stream,*/*",
+                "Cache-Control": "no-cache, no-store, max-age=0",
+                "Pragma": "no-cache",
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=120) as r:
+                contingut = r.read()
+            if len(contingut) >= 100_000:
+                print("XLS descarregat des de", base_url, "-", len(contingut), "bytes")
+                break
+            raise ValueError("fitxer massa petit (%d bytes)" % len(contingut))
+        except Exception as ex:
+            errors.append("%s: %s" % (base_url, ex))
+            contingut = None
+    if contingut is None:
+        raise ValueError("no s'ha pogut descarregar cap XLS: " + " | ".join(errors))
     if len(contingut) < 100_000:
         raise ValueError("el fitxer XLS és massa petit (%d bytes)" % len(contingut))
 
@@ -199,7 +219,20 @@ def fetch_xls():
     if len(estacions) < 1000:
         raise ValueError("l'Excel només conté %d estacions vàlides; no es publica" % len(estacions))
     if not data:
-        data = time.strftime("%d/%m/%Y %H:%M:%S", time.localtime())
+        raise ValueError("l'Excel no inclou cap data de presa de dades; no es publica per evitar una data inventada")
+    from datetime import datetime
+    data_dt = None
+    for fmt in ("%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M", "%d/%m/%Y"):
+        try:
+            data_dt = datetime.strptime(data, fmt)
+            break
+        except ValueError:
+            pass
+    if data_dt is None:
+        raise ValueError("format de data de l'Excel no reconegut: %r" % data)
+    antiguitat_h = (datetime.now() - data_dt).total_seconds() / 3600
+    if antiguitat_h > 36 or antiguitat_h < -3:
+        raise ValueError("l'Excel conté dades massa antigues o una data futura: %s (%.1f hores)" % (data, antiguitat_h))
     print("Descàrrega OK des del Geoportal oficial (XLS):", len(estacions), "estacions; data", data)
     return {"Fecha": data, "ListaEESSPrecio": estacions}
 
