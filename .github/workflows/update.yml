@@ -31,8 +31,41 @@ jobs:
         run: pip install xlrd==2.0.1
         continue-on-error: true
 
+      - name: Evita utilitzar un data.json antic del repositori
+        run: rm -f data.json
+
       - name: Actualitza preus
+        id: update
         run: python update.py
+        continue-on-error: true
+
+      - name: Recupera les últimes dades publicades si fallen les fonts
+        if: steps.update.outcome == 'failure'
+        run: |
+          set -e
+          curl --fail --silent --show-error --location --retry 3 --max-time 90 "https://alexiscd-sudo.github.io/Gasolineres-Osona/data.json?nocache=$(date +%s)" -o data.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          p = Path("data.json")
+          d = json.loads(p.read_text(encoding="utf-8"))
+          if not d.get("actualitzat") or len(d.get("e", [])) < 1000:
+              raise SystemExit("Les últimes dades publicades no són vàlides")
+          d["reutilitzades"] = True
+          p.write_text(json.dumps(d, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+          print("Es conserven les últimes dades publicades:", d["actualitzat"], "-", len(d["e"]), "gasolineres")
+          PY
+
+      - name: Comprova les dades abans de publicar
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          d = json.loads(Path("data.json").read_text(encoding="utf-8"))
+          if not d.get("actualitzat") or len(d.get("e", [])) < 1000:
+              raise SystemExit("data.json no és vàlid")
+          print("Dades a publicar:", d["actualitzat"], "-", len(d["e"]), "gasolineres")
+          PY
 
       - name: Prepara la web
         run: |
