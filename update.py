@@ -77,7 +77,7 @@ def construeix_mapa(raw):
 def carrega_comarques():
     try:
         req = urllib.request.Request(COMARQUES_URL, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=60) as r:
+        with urllib.request.urlopen(req, timeout=15) as r:
             mapa = construeix_mapa(json.loads(r.read().decode("utf-8")))
         if len(mapa) < 500:
             raise ValueError("massa pocs municipis: %d" % len(mapa))
@@ -138,7 +138,7 @@ def fetch_xls():
             },
         )
         try:
-            with urllib.request.urlopen(req, timeout=120) as r:
+            with urllib.request.urlopen(req, timeout=25) as r:
                 contingut = r.read()
             if len(contingut) >= 100_000:
                 print("XLS descarregat des de", base_url, "-", len(contingut), "bytes")
@@ -254,7 +254,7 @@ def fetch_preciosgasolina():
             "Pragma": "no-cache",
         },
     )
-    with urllib.request.urlopen(req, timeout=120) as r:
+    with urllib.request.urlopen(req, timeout=45) as r:
         contingut = r.read().decode("utf-8-sig")
         last_modified = r.headers.get("Last-Modified")
 
@@ -343,30 +343,23 @@ def fetch():
         ctx.set_ciphers("DEFAULT:@SECLEVEL=1")
     except ssl.SSLError:
         pass
+    # Una sola petició curta per API: no encadenem urllib + curl i dos intents
+    # de fins a dos minuts cadascun quan el servei està caigut o bloqueja GitHub.
     for url in APIS:
         host = url.split("/")[2]
-        for attempt in range(2):
-            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"})
-            try:
-                with urllib.request.urlopen(req, timeout=90, context=ctx) as r:
-                    dades = json.loads(r.read().decode("utf-8-sig"))
-                if dades.get("ListaEESSPrecio"):
-                    print("Descàrrega OK des de", host)
-                    return dades
-                print(host, "ha respost sense gasolineres")
-            except Exception as ex:
-                print(host, "urllib intent", attempt + 1, "ha fallat:", ex)
-            try:
-                out = subprocess.run(
-                    ["curl", "-sS", "--fail", "-L", "-A", "Mozilla/5.0", "-m", "120", url],
-                    capture_output=True, check=True)
-                dades = json.loads(out.stdout.decode("utf-8-sig"))
-                if dades.get("ListaEESSPrecio"):
-                    print("Descàrrega OK (curl) des de", host)
-                    return dades
-            except Exception as ex:
-                print(host, "curl intent", attempt + 1, "ha fallat:", ex)
-            time.sleep(5)
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15, context=ctx) as r:
+                dades = json.loads(r.read().decode("utf-8-sig"))
+            if dades.get("ListaEESSPrecio"):
+                print("Descàrrega OK des de", host)
+                return dades
+            print(host, "ha respost sense gasolineres")
+        except Exception as ex:
+            print(host, "ha fallat (límit 15 s):", ex)
 
     try:
         return fetch_xls()
