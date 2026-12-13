@@ -4,7 +4,11 @@
 Per a Catalunya afegeix també la comarca de cada gasolinera.
 """
 import json
+import csv
+import io
+import email.utils
 import math
+from datetime import datetime
 import re
 import ssl
 import subprocess
@@ -21,6 +25,7 @@ XLS_URLS = [
     "https://geoportalgasolineras.es/resources/files/preciosEESS_es.xls",
     "https://geoportalgasolineras.es/geoportal/resources/files/preciosEESS_es.xls",
 ]
+PREUS_CSV_URL = "https://preciosgasolina.es/datos/gasolineras-hoy.csv"
 COMARQUES_URL = ("https://raw.githubusercontent.com/jorvixsky/geocatalunya/"
                  "main/comarques_municipis.json")
 
@@ -237,6 +242,100 @@ def fetch_xls():
     return {"Fecha": data, "ListaEESSPrecio": estacions}
 
 
+
+def fetch_preciosgasolina():
+    """Fallback nacional: CSV complet de Gasolina hoy, basat en dades del Ministeri."""
+    req = urllib.request.Request(
+        PREUS_CSV_URL + "?nocache=" + str(time.time_ns()),
+        headers={
+            "User-Agent": "Mozilla/5.0 (compatible; BenzineresOsona/1.0)",
+            "Accept": "text/csv,text/plain,*/*",
+            "Cache-Control": "no-cache, no-store, max-age=0",
+            "Pragma": "no-cache",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=120) as r:
+        contingut = r.read().decode("utf-8-sig")
+        last_modified = r.headers.get("Last-Modified")
+
+    data_dt = None
+    if last_modified:
+        try:
+            data_dt = email.utils.parsedate_to_datetime(last_modified)
+        except (TypeError, ValueError):
+            data_dt = None
+
+    if data_dt is None:
+        for linia in contingut.splitlines()[:5]:
+            if not linia.lstrip().startswith("#"):
+                continue
+            candidats = re.findall(
+                r"\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?",
+                linia,
+            )
+            for candidat in candidats:
+                try:
+                    data_dt = datetime.fromisoformat(candidat.replace("Z", "+00:00"))
+                    break
+                except ValueError:
+                    pass
+            if data_dt:
+                break
+
+    if data_dt is None:
+        raise ValueError("el CSV de Gasolina hoy no inclou una data d'actualització verificable")
+
+    from zoneinfo import ZoneInfo
+    if data_dt.tzinfo is None:
+        data_dt = data_dt.replace(tzinfo=ZoneInfo("Europe/Madrid"))
+    data_dt = data_dt.astimezone(ZoneInfo("Europe/Madrid"))
+    antiguitat_h = (datetime.now(ZoneInfo("Europe/Madrid")) - data_dt).total_seconds() / 3600
+    data = data_dt.strftime("%d/%m/%Y %H:%M")
+    if antiguitat_h > 36 or antiguitat_h < -3:
+        raise ValueError("el CSV de Gasolina hoy conté dades massa antigues o una data futura: %s (%.1f hores)" % (data, antiguitat_h))
+
+    files_csv = [linia for linia in contingut.splitlines() if linia.strip() and not linia.lstrip().startswith("#")]
+    lector = csv.DictReader(io.StringIO("\n".join(files_csv)))
+    if not lector.fieldnames:
+        raise ValueError("el CSV de Gasolina hoy no conté cap capçalera")
+
+    def camp(fila, nom, *alternatives):
+        normalitzada = {norm(str(k).lstrip("\ufeff")): v for k, v in fila.items() if k is not None}
+        for clau in (nom,) + alternatives:
+            valor = normalitzada.get(norm(clau))
+            if valor is not None:
+                return str(valor).strip()
+        return ""
+
+    estacions = []
+    for fila in lector:
+        prov = camp(fila, "provincia")
+        municipi = camp(fila, "municipio", "municipi")
+        lat = num(camp(fila, "latitud"))
+        lon = num(camp(fila, "longitud"))
+        if not prov or not municipi or lat is None or lon is None:
+            continue
+        oberta24 = norm(camp(fila, "abierta_24h", "oberta_24h")) in ("si", "sí", "true", "1", "yes")
+        estacions.append({
+            "Provincia": prov,
+            "Municipio": municipi,
+            "Dirección": camp(fila, "direccion", "direcció"),
+            "Rótulo": camp(fila, "rotulo", "rótulo", "marca"),
+            "Horario": "L-D: 24H" if oberta24 else "Horari no informat",
+            "Latitud": str(lat),
+            "Longitud (WGS84)": str(lon),
+            "Precio Gasolina 95 E5": camp(fila, "gasolina_95_eur_l"),
+            "Precio Gasolina 98 E5": camp(fila, "gasolina_98_eur_l"),
+            "Precio Gasoleo A": camp(fila, "gasoleo_a_eur_l"),
+            "Precio Gasoleo Premium": camp(fila, "gasoleo_premium_eur_l"),
+        })
+
+    if len(estacions) < 1000:
+        raise ValueError("el CSV de Gasolina hoy només conté %d estacions vàlides; no es publica" % len(estacions))
+    print("Descàrrega OK des de Gasolina hoy (CSV nacional):", len(estacions), "estacions; data", data)
+    return {"Fecha": data, "ListaEESSPrecio": estacions}
+
+
 def fetch():
     ctx = ssl.create_default_context()
     ctx.options |= 0x4  # OP_LEGACY_SERVER_CONNECT
@@ -273,7 +372,11 @@ def fetch():
         return fetch_xls()
     except Exception as ex:
         print("Geoportal XLS també ha fallat:", ex)
-    raise SystemExit("No s'han pogut descarregar les dades del Ministeri (API i XLS no disponibles)")
+    try:
+        return fetch_preciosgasolina()
+    except Exception as ex:
+        print("Gasolina hoy CSV també ha fallat:", ex)
+    raise SystemExit("No s'han pogut descarregar les dades (API, XLS i CSV alternatiu no disponibles)")
 
 
 def main():
