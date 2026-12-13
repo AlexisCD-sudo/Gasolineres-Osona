@@ -321,7 +321,7 @@ def fetch_preciosgasolina():
             "Municipio": municipi,
             "Dirección": camp(fila, "direccion", "direcció"),
             "Rótulo": camp(fila, "rotulo", "rótulo", "marca"),
-            "Horario": "L-D: 24H" if oberta24 else "Horari no informat",
+            "Horario": camp(fila, "horario", "horari") or ("L-D: 24H" if oberta24 else "Horari no informat"),
             "Latitud": str(lat),
             "Longitud (WGS84)": str(lon),
             "Precio Gasolina 95 E5": camp(fila, "gasolina_95_eur_l"),
