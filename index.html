@@ -218,6 +218,7 @@
  </div>
  Fet per Alexis · 2026 · v<span id="ver">1.7</span><br>
  Dades: Ministeri per a la Transició Ecològica<br>
+ Font alternativa: <a href="https://preciosgasolina.es/datos/" target="_blank" rel="noopener">Gasolina hoy</a> (CC BY 4.0), amb dades del Ministeri<br>
  Mapa: © OpenStreetMap
 </footer>
 <script>
@@ -421,7 +422,7 @@ function pintaMapa({f,rows}){
 
 function render(){
   if(!DATA)return;
-  $('upd').textContent='Dades del Ministeri: '+DATA.actualitzat;
+  $('upd').textContent=DATA.reutilitzades?'Últimes dades publicades: '+DATA.actualitzat+' · actualització pendent':'Dades del Ministeri: '+DATA.actualitzat;
   $('sDist').disabled=!POS;
   if(!POS&&SORT==='dist')SORT='preu';
   $('sPreu').classList.toggle('on',SORT==='preu');
